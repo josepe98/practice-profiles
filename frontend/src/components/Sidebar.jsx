@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import FilterBar from "./FilterBar.jsx";
 import PracticeCard from "./PracticeCard.jsx";
 import SearchBar from "./SearchBar.jsx";
+import LabelControls from "./LabelControls.jsx";
 import PopulationPanel from "./PopulationPanel.jsx";
 
 const s = {
@@ -60,6 +61,8 @@ export default function Sidebar({
   patientOriginDatasets, selectedPatientDatasetId, onSelectPatientDataset,
   showPatientOrigins, onTogglePatientOrigins,
   showTractDetail, onToggleTractDetail,
+  hiddenAffiliations, labelMode, onLabelModeChange, labelIds, onToggleLabel, onClearLabels,
+  pickingLabels, onTogglePickingLabels,
 }) {
   const [candName, setCandName]         = useState("");
   const [candAddress, setCandAddress]   = useState("");
@@ -210,6 +213,21 @@ export default function Sidebar({
             )}
           </div>
         )}
+      </CollapsibleSection>
+
+      {/* ── Practice Labels ────────────────────────────────────── */}
+      <CollapsibleSection title="Practice Labels">
+        <LabelControls
+          practices={practices}
+          hiddenAffiliations={hiddenAffiliations}
+          mode={labelMode}
+          onModeChange={onLabelModeChange}
+          selectedIds={labelIds}
+          onToggleId={onToggleLabel}
+          onClear={onClearLabels}
+          picking={pickingLabels}
+          onTogglePicking={onTogglePickingLabels}
+        />
       </CollapsibleSection>
 
       {/* ── Candidate Locations ────────────────────────────────── */}

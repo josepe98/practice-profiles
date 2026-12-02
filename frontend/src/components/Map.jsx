@@ -22,28 +22,29 @@ const CHAR_WIDTH  = 6.2;  // approximate px per character at FONT_SIZE
 const LABEL_H     = 15;   // label height in px
 const MAX_LBL_W   = 160;  // cap label width estimate
 const PADDING     = 4;    // extra gap between labels in px
+const NEAR_REACH  = 28;   // px — how far an "all on screen" label may drift from its dot
 const DOT_R       = 10;   // space reserved around each dot centre
 
 // Build per-label candidates. Right/left use edge-anchored dx so a wide label
 // never extends back over its own dot — the left edge starts at x + DOT_R + PADDING
 // (right) or the right edge ends at x - DOT_R - PADDING (left).
-function buildCandidates(w) {
+function buildCandidates(w, h, reach = 210) {
   const Rdx  = w / 2 + DOT_R + PADDING;   // right: left edge clears dot
   const Ldx  = -(w / 2 + DOT_R + PADDING); // left: right edge clears dot
   const Vgap = DOT_R + PADDING;            // min vertical gap from dot edge
-  const mid  = -LABEL_H / 2;              // dy to vertically centre label on dot
+  const mid  = -h / 2;                    // dy to vertically centre label on dot
 
   const cands = [];
-  for (let d = 0; d <= 210; d += 14) {
+  for (let d = 0; d <= reach; d += 14) {
     cands.push(
       // Below centre, then shifted right / left
       [0,           Vgap + d],
       [ d * 0.45,   Vgap + d],
       [-d * 0.45,   Vgap + d],
       // Above centre, then shifted right / left
-      [0,          -(Vgap + d + LABEL_H)],
-      [ d * 0.45,  -(Vgap + d + LABEL_H)],
-      [-d * 0.45,  -(Vgap + d + LABEL_H)],
+      [0,          -(Vgap + d + h)],
+      [ d * 0.45,  -(Vgap + d + h)],
+      [-d * 0.45,  -(Vgap + d + h)],
       // Right side, varying vertically
       [Rdx,  mid],
       [Rdx,  mid - d * 0.35],
@@ -57,56 +58,65 @@ function buildCandidates(w) {
   return cands;
 }
 
-function computeLabelFeatures(map, practices, filteredIds, originId) {
+function computeLabelFeatures(map, practices, filteredIds, originId, hiddenAffiliations, labelMode, labelIds) {
   const hasFiltered = filteredIds && filteredIds.size > 0;
   const hasOrigin   = originId != null;
-  if (!hasFiltered && !hasOrigin) return [];
+  const isAll       = labelMode === "all";
+  const picked      = labelMode === "selected" ? labelIds : new Set();
+  if (!hasFiltered && !hasOrigin && !isAll && picked.size === 0) return [];
 
-  const labelIds = new Set(hasFiltered ? [...filteredIds] : []);
-  if (hasOrigin) labelIds.add(originId);
+  // Lower rank is placed first: origin, then hand-picked, then in-range, then the rest
+  const rank = (p) =>
+    p.id === originId ? 0 : picked.has(p.id) ? 1 : hasFiltered && filteredIds.has(p.id) ? 2 : 3;
+  const { clientWidth: mapW, clientHeight: mapH } = map.getContainer();
 
-  // Origin gets priority placement
-  const allLabelled = practices.filter((p) => labelIds.has(p.id) && p.lat != null && p.lng != null);
-  const items = [
-    ...allLabelled.filter((p) => p.id === originId),
-    ...allLabelled.filter((p) => p.id !== originId),
-  ].map((p) => {
-    const { x, y } = map.project([p.lng, p.lat]);
-    const w = Math.min(p.name.length * CHAR_WIDTH, MAX_LBL_W);
-    return { p, x, y, w };
-  });
+  const items = practices
+    .filter((p) => p.lat != null && p.lng != null && !hiddenAffiliations.has(p.affiliation ?? ""))
+    .map((p) => {
+      const { x, y } = map.project([p.lng, p.lat]);
+      const textW = p.name.length * CHAR_WIDTH;
+      const w = Math.min(textW, MAX_LBL_W);
+      const h = LABEL_H * Math.ceil(textW / MAX_LBL_W); // long names wrap
+      return { p, x, y, w, h, rank: rank(p) };
+    })
+    .filter(({ x, y, rank }) =>
+      rank < 3 || (isAll && x >= 0 && y >= 0 && x <= mapW && y <= mapH))
+    .sort((a, b) => a.rank - b.rank);
 
   // Pre-reserve a box around every dot so labels never land on a marker
   const placed = items.map(({ x, y }) => ({
     lx: x - DOT_R, ly: y - DOT_R, rx: x + DOT_R, ry: y + DOT_R,
   }));
 
-  const hits = (lx, ly, w) =>
+  const hits = (lx, ly, w, h) =>
     placed.some((b) =>
       lx < b.rx + PADDING && (lx + w) > b.lx - PADDING &&
-      ly < b.ry + PADDING && (ly + LABEL_H) > b.ly - PADDING
+      ly < b.ry + PADDING && (ly + h) > b.ly - PADDING
     );
 
   const features = [];
 
-  for (const { p, x, y, w } of items) {
-    const cands = buildCandidates(w);
+  for (const { p, x, y, w, h, rank } of items) {
+    const cands = buildCandidates(w, h, rank === 3 ? NEAR_REACH : undefined);
     let chosenDx = null, chosenDy = null;
 
     for (const [dx, dy] of cands) {
       const lx = x + dx - w / 2;
       const ly = y + dy;
-      if (!hits(lx, ly, w)) {
+      if (!hits(lx, ly, w, h)) {
         chosenDx = dx;
         chosenDy = dy;
-        placed.push({ lx, ly, rx: lx + w, ry: ly + LABEL_H });
+        placed.push({ lx, ly, rx: lx + w, ry: ly + h });
         break;
       }
     }
 
-    if (chosenDx === null) continue; // skip rather than pile on
+    if (chosenDx === null) {
+      if (!picked.has(p.id)) continue; // skip rather than pile on
+      [chosenDx, chosenDy] = cands[0]; // hand-picked labels always show
+    }
 
-    const offsetPt = map.unproject([x + chosenDx, y + chosenDy + LABEL_H / 2]);
+    const offsetPt = map.unproject([x + chosenDx, y + chosenDy + h / 2]);
     features.push({
       type: "Feature",
       geometry: { type: "Point", coordinates: [offsetPt.lng, offsetPt.lat] },
@@ -146,7 +156,7 @@ function pickColor(id, originId, filteredIds, practiceMap) {
   return COLORS.default;
 }
 
-export default function Map({ practices, originId, filteredIds, hiddenAffiliations, showHighways, onSelectOrigin, onMapClick, customOrigin, densityGeoJSON, showDensity, isochroneGeoJSON, routesGeoJSON, tractGeoJSON, flyToId, fitAllTrigger, candidatePOIs, showCandidates, showCandidateLabels, onRemoveCandidate, patientOriginsGeoJSON, showPatientOrigins }) {
+export default function Map({ practices, originId, filteredIds, hiddenAffiliations, showHighways, onSelectOrigin, onMapClick, customOrigin, densityGeoJSON, showDensity, isochroneGeoJSON, routesGeoJSON, tractGeoJSON, flyToId, fitAllTrigger, candidatePOIs, showCandidates, showCandidateLabels, onRemoveCandidate, patientOriginsGeoJSON, showPatientOrigins, labelMode, labelIds, pickingLabels, onToggleLabel, onStopPicking }) {
   const containerRef   = useRef(null);
   const mapRef         = useRef(null);
   const markerMapRef   = useRef({});
@@ -167,6 +177,10 @@ export default function Map({ practices, originId, filteredIds, hiddenAffiliatio
   const onRemoveCandidateRef      = useRef(onRemoveCandidate);
   const showCandidatesRef         = useRef(showCandidates);
   const showCandidateLabelsRef    = useRef(showCandidateLabels);
+  const labelModeRef              = useRef(labelMode);
+  const labelIdsRef               = useRef(labelIds);
+  const pickingLabelsRef          = useRef(pickingLabels);
+  const onToggleLabelRef          = useRef(onToggleLabel);
 
   useEffect(() => { filteredIdsRef.current      = filteredIds;      }, [filteredIds]);
   useEffect(() => { practicesRef.current        = practices;        }, [practices]);
@@ -182,6 +196,10 @@ export default function Map({ practices, originId, filteredIds, hiddenAffiliatio
   useEffect(() => { onRemoveCandidateRef.current   = onRemoveCandidate;   }, [onRemoveCandidate]);
   useEffect(() => { showCandidatesRef.current      = showCandidates;      }, [showCandidates]);
   useEffect(() => { showCandidateLabelsRef.current = showCandidateLabels; }, [showCandidateLabels]);
+  useEffect(() => { labelModeRef.current           = labelMode;           }, [labelMode]);
+  useEffect(() => { labelIdsRef.current            = labelIds;            }, [labelIds]);
+  useEffect(() => { pickingLabelsRef.current       = pickingLabels;       }, [pickingLabels]);
+  useEffect(() => { onToggleLabelRef.current       = onToggleLabel;       }, [onToggleLabel]);
 
   // Stable function — reads from refs, safe to use as map event listener
   const refreshLabels = useCallback(() => {
@@ -189,7 +207,7 @@ export default function Map({ practices, originId, filteredIds, hiddenAffiliatio
     if (!map) return;
     const source = map.getSource("labels");
     if (!source) return;
-    const features = computeLabelFeatures(map, practicesRef.current, filteredIdsRef.current, originIdRef.current);
+    const features = computeLabelFeatures(map, practicesRef.current, filteredIdsRef.current, originIdRef.current, hiddenAffiliationsRef.current, labelModeRef.current, labelIdsRef.current);
     source.setData({ type: "FeatureCollection", features });
   }, []);
 
@@ -356,6 +374,7 @@ export default function Map({ practices, originId, filteredIds, hiddenAffiliatio
 
       // Click on empty map space: set custom origin pin
       map.on("click", (e) => {
+        if (pickingLabelsRef.current) return; // a near-miss shouldn't move the origin
         onMapClickRef.current?.(e.lngLat);
       });
 
@@ -560,7 +579,11 @@ export default function Map({ practices, originId, filteredIds, hiddenAffiliatio
           dot.style.transform = "";
           if (marker.getPopup()?.isOpen()) marker.togglePopup();
         });
-        el.addEventListener("click",      (e) => { e.stopPropagation(); onSelectOrigin(p.id); });
+        el.addEventListener("click",      (e) => {
+          e.stopPropagation();
+          if (pickingLabelsRef.current) onToggleLabelRef.current?.(p.id);
+          else onSelectOrigin(p.id);
+        });
 
         const marker = new mapboxgl.Marker({ element: el })
           .setLngLat([p.lng, p.lat])
@@ -610,13 +633,13 @@ export default function Map({ practices, originId, filteredIds, hiddenAffiliatio
     else map.once("load", update);
   }, [showHighways]);
 
-  // Recompute labels whenever the filtered set or origin changes
+  // Recompute labels whenever anything that decides which ones show changes
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
     if (map.getSource("labels")) refreshLabels();
     else map.once("load", refreshLabels);
-  }, [filteredIds, originId, practices, refreshLabels]);
+  }, [filteredIds, originId, practices, hiddenAffiliations, labelMode, labelIds, refreshLabels]);
 
   // Update driving routes
   useEffect(() => {
@@ -901,6 +924,22 @@ export default function Map({ practices, originId, filteredIds, hiddenAffiliatio
   return (
     <div style={{ position: "relative", flex: 1, height: "100%", minWidth: 0 }}>
       <div ref={containerRef} style={{ width: "100%", height: "100%" }} />
+      {pickingLabels && (
+        <div style={{
+          position: "absolute", top: 10, left: "50%", transform: "translateX(-50%)",
+          display: "flex", alignItems: "center", gap: 10, padding: "6px 8px 6px 12px",
+          background: "#fff", borderRadius: 6, boxShadow: "0 2px 8px rgba(0,0,0,0.2)",
+          fontSize: 12, color: "#2d3748", whiteSpace: "nowrap",
+        }}>
+          Click practices to add or remove labels
+          <button
+            onClick={onStopPicking}
+            style={{ padding: "3px 10px", fontSize: 12, border: "none", borderRadius: 4, background: "#2d6a4f", color: "#fff", cursor: "pointer" }}
+          >
+            Done
+          </button>
+        </div>
+      )}
       <div style={{ position: "absolute", top: 10, right: 10, display: "flex", flexDirection: "column", gap: 4 }}>
         <button style={btnStyle} onClick={() => zoom(0.5)} title="Zoom in">+</button>
         <button style={btnStyle} onClick={() => zoom(-0.5)} title="Zoom out">−</button>

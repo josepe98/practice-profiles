@@ -144,6 +144,24 @@ export default function App() {
   const [candidatePOIs, setCandidatePOIs] = useState([]);
   const [showCandidates, setShowCandidates] = useState(false);
   const [showCandidateLabels, setShowCandidateLabels] = useState(false);
+  const [labelMode, setLabelMode] = useState("off"); // "off" | "all" | "selected"
+  const [labelIds, setLabelIds] = useState(() => new Set());
+  const [pickMode, setPickMode] = useState(false);
+  const pickingLabels = labelMode === "selected" && pickMode;
+
+  const handleLabelModeChange = useCallback((mode) => {
+    setLabelMode(mode);
+    setPickMode(false);
+  }, []);
+
+  const toggleLabel = useCallback((id) => {
+    setLabelIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id); else next.add(id);
+      return next;
+    });
+  }, []);
+
   const [showAddPracticeModal, setShowAddPracticeModal] = useState(false);
 
   const fetchCandidates = useCallback(async () => {
@@ -667,6 +685,11 @@ export default function App() {
               onRemoveCandidate={handleRemoveCandidate}
               patientOriginsGeoJSON={patientOriginsGeoJSON}
               showPatientOrigins={showPatientOrigins}
+              labelMode={labelMode}
+              labelIds={labelIds}
+              pickingLabels={pickingLabels}
+              onToggleLabel={toggleLabel}
+              onStopPicking={() => setPickMode(false)}
             />
             <Sidebar
               practices={visiblePractices}
@@ -702,6 +725,14 @@ export default function App() {
               onTogglePatientOrigins={() => setShowPatientOrigins((v) => !v)}
               showTractDetail={sidebarTractDetail}
               onToggleTractDetail={() => setSidebarTractDetail((v) => !v)}
+              hiddenAffiliations={hiddenAffiliations}
+              labelMode={labelMode}
+              onLabelModeChange={handleLabelModeChange}
+              labelIds={labelIds}
+              onToggleLabel={toggleLabel}
+              onClearLabels={() => setLabelIds(new Set())}
+              pickingLabels={pickingLabels}
+              onTogglePickingLabels={() => setPickMode((v) => !v)}
             />
 
           </>
