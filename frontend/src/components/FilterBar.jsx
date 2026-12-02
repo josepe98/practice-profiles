@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { DEFAULT_FILTER, getSavedFilter } from "../catchment.js";
 
 const base = { width: 80, padding: "5px 8px", borderRadius: 5, fontSize: 13 };
 
@@ -19,14 +20,10 @@ const styles = {
   },
 };
 
-function getSavedFilter() {
-  try { const s = sessionStorage.getItem("pf_filter"); return s ? JSON.parse(s) : null; } catch { return null; }
-}
-
 export default function FilterBar({ originId, customOrigin, loading, onFilter, onClearFilter }) {
   const saved = getSavedFilter();
   const [milesVal, setMilesVal]     = useState(saved?.maxMiles   != null ? String(saved.maxMiles)   : "");
-  const [minutesVal, setMinutesVal] = useState(saved?.maxMinutes != null ? String(saved.maxMinutes) : "10");
+  const [minutesVal, setMinutesVal] = useState(saved?.maxMinutes != null ? String(saved.maxMinutes) : saved?.maxMiles != null ? "" : String(DEFAULT_FILTER.maxMinutes));
   const [activeField, setActiveField] = useState(
     saved?.maxMiles != null ? "miles" : saved?.maxMinutes != null ? "minutes" : "minutes"
   );
@@ -47,8 +44,8 @@ export default function FilterBar({ originId, customOrigin, loading, onFilter, o
 
   const handleClear = () => {
     setMilesVal("");
-    setMinutesVal("");
-    setActiveField(null);
+    setMinutesVal(String(DEFAULT_FILTER.maxMinutes));
+    setActiveField("minutes");
     sessionStorage.removeItem("pf_filter");
     onClearFilter();
   };

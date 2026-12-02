@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { api } from "./api.js";
 import { supabase } from "./supabaseClient.js";
+import { DEFAULT_FILTER, describeCatchment, getSavedFilter } from "./catchment.js";
 import LoginPage from "./components/LoginPage.jsx";
 import ResetPasswordForm from "./components/ResetPasswordForm.jsx";
 import Map from "./components/Map.jsx";
@@ -131,7 +132,7 @@ export default function App() {
   const [sidebarTractDetail, setSidebarTractDetail] = useState(false);
   const [showAnalytics, setShowAnalytics] = useState(false);
   const [showTccnCompare, setShowTccnCompare] = useState(false);
-  const [lastFilter, setLastFilter] = useState({ maxMinutes: 10 });
+  const [lastFilter, setLastFilter] = useState(() => getSavedFilter() ?? DEFAULT_FILTER);
   const [customOrigin, setCustomOrigin] = useState(null); // {lng, lat} or null
   const [densityGeoJSON, setDensityGeoJSON] = useState(null);
   const [showDensity, setShowDensity] = useState(false);
@@ -469,9 +470,9 @@ export default function App() {
   // After practices load, restore session state: apply saved filter or at least
   // fetch catchment data so population shows immediately for the saved origin.
   useEffect(() => {
-    if (!visiblePractices.length || !originId || hasAutoApplied.current) return;
+    if (!visiblePractices.length || hasAutoApplied.current) return;
+    hasAutoApplied.current = true; // only restores; origins chosen later fetch their own catchment
     if (!visiblePractices.some((p) => p.id === originId)) return;
-    hasAutoApplied.current = true;
     const saved = sessionStorage.getItem("pf_filter");
     if (saved) {
       try { handleFilter(JSON.parse(saved)); } catch {}
@@ -568,6 +569,7 @@ export default function App() {
 
   const origin = visiblePractices.find((p) => p.id === originId) ?? null;
   const hasOrigin = origin != null || customOrigin != null;
+  const catchment = describeCatchment(isochroneGeoJSON);
 
   if (authLoading) {
     return (
@@ -666,7 +668,7 @@ export default function App() {
         </div>
       </header>
 
-      <OriginBanner origin={origin} customOrigin={customOrigin} onClearCustomOrigin={() => { setCustomOrigin(null); setIsochroneGeoJSON(null); setPopulationData(null); setTractDetails(null); setTractGeoJSON(null); setShowTracts(false); }} />
+      <OriginBanner origin={origin} customOrigin={customOrigin} catchment={catchment} onClearCustomOrigin={() => { setCustomOrigin(null); setIsochroneGeoJSON(null); setPopulationData(null); setTractDetails(null); setTractGeoJSON(null); setShowTracts(false); }} />
 
       <div style={styles.body}>
         {showAnalytics ? (
@@ -721,7 +723,7 @@ export default function App() {
               onThresholdChange={handleThresholdChange}
               loading={loading}
               onFilter={handleFilter}
-              onClearFilter={() => { setOriginId(null); setCustomOrigin(null); setFilteredResults(null); setIsochroneGeoJSON(null); setRoutesGeoJSON(null); setPopulationData(null); setTractDetails(null); setTractGeoJSON(null); setShowTracts(false); setFitAllTrigger(n => n + 1); }}
+              onClearFilter={() => { setLastFilter(DEFAULT_FILTER); setOriginId(null); setCustomOrigin(null); setFilteredResults(null); setIsochroneGeoJSON(null); setRoutesGeoJSON(null); setPopulationData(null); setTractDetails(null); setTractGeoJSON(null); setShowTracts(false); setFitAllTrigger(n => n + 1); }}
               onSearchSelect={handleSearchSelect}
               showHighways={showHighways}
               onToggleHighways={() => setShowHighways((v) => !v)}
@@ -745,6 +747,7 @@ export default function App() {
               onTogglePatientOrigins={() => setShowPatientOrigins((v) => !v)}
               showTractDetail={sidebarTractDetail}
               onToggleTractDetail={() => setSidebarTractDetail((v) => !v)}
+              catchment={catchment}
               labelMode={labelMode}
               onLabelModeChange={handleLabelModeChange}
               labelIds={labelIds}

@@ -62,7 +62,7 @@ export default function Sidebar({
   patientOriginDatasets, selectedPatientDatasetId, onSelectPatientDataset,
   showPatientOrigins, onTogglePatientOrigins,
   showTractDetail, onToggleTractDetail,
-  labelMode, onLabelModeChange, labelIds, onClearLabels, pickingLabels,
+  catchment, labelMode, onLabelModeChange, labelIds, onClearLabels, pickingLabels,
 }) {
   const [candName, setCandName]         = useState("");
   const [candAddress, setCandAddress]   = useState("");
@@ -118,7 +118,7 @@ export default function Sidebar({
 
         {/* Population results — shown only when active */}
         {populationData && (
-          <CollapsibleSection title="Catchment Population" defaultOpen={true} noPadding>
+          <CollapsibleSection title={catchment ? `Catchment Population · ${catchment}` : "Catchment Population"} defaultOpen={true} noPadding>
             <PopulationPanel data={populationData} hideTitle />
             <div style={{ padding: "8px 14px", borderBottom: "1px solid #e2e8f0", background: "#f7fafc", display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
               <button
