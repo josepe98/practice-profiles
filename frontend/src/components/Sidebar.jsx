@@ -61,8 +61,7 @@ export default function Sidebar({
   patientOriginDatasets, selectedPatientDatasetId, onSelectPatientDataset,
   showPatientOrigins, onTogglePatientOrigins,
   showTractDetail, onToggleTractDetail,
-  hiddenAffiliations, labelMode, onLabelModeChange, labelIds, onToggleLabel, onClearLabels,
-  pickingLabels, onTogglePickingLabels,
+  labelMode, onLabelModeChange, labelIds, onClearLabels, pickingLabels,
 }) {
   const [candName, setCandName]         = useState("");
   const [candAddress, setCandAddress]   = useState("");
@@ -218,15 +217,11 @@ export default function Sidebar({
       {/* ── Practice Labels ────────────────────────────────────── */}
       <CollapsibleSection title="Practice Labels">
         <LabelControls
-          practices={practices}
-          hiddenAffiliations={hiddenAffiliations}
           mode={labelMode}
           onModeChange={onLabelModeChange}
-          selectedIds={labelIds}
-          onToggleId={onToggleLabel}
+          selectedCount={labelIds.size}
           onClear={onClearLabels}
           picking={pickingLabels}
-          onTogglePicking={onTogglePickingLabels}
         />
       </CollapsibleSection>
 

@@ -22,37 +22,40 @@ const CHAR_WIDTH  = 6.2;  // approximate px per character at FONT_SIZE
 const LABEL_H     = 15;   // label height in px
 const MAX_LBL_W   = 160;  // cap label width estimate
 const PADDING     = 4;    // extra gap between labels in px
+const LABEL_GAP   = 3;    // gap between a label and its own dot
 const NEAR_REACH  = 28;   // px — how far an "all on screen" label may drift from its dot
 const DOT_R       = 10;   // space reserved around each dot centre
 
 // Build per-label candidates. Right/left use edge-anchored dx so a wide label
-// never extends back over its own dot — the left edge starts at x + DOT_R + PADDING
-// (right) or the right edge ends at x - DOT_R - PADDING (left).
+// never extends back over its own dot — the left edge starts at x + DOT_R + LABEL_GAP
+// (right) or the right edge ends at x - DOT_R - LABEL_GAP (left).
 function buildCandidates(w, h, reach = 210) {
-  const Rdx  = w / 2 + DOT_R + PADDING;   // right: left edge clears dot
-  const Ldx  = -(w / 2 + DOT_R + PADDING); // left: right edge clears dot
-  const Vgap = DOT_R + PADDING;            // min vertical gap from dot edge
-  const mid  = -h / 2;                    // dy to vertically centre label on dot
+  const gap  = DOT_R + LABEL_GAP;
+  const Rdx  = w / 2 + gap;    // right: left edge clears dot
+  const Ldx  = -(w / 2 + gap); // left: right edge clears dot
+  const mid  = -h / 2;         // dy to vertically centre label on dot
 
+  // [dx, dy, anchor] — anchor is the label edge that faces the dot, so the gap
+  // stays exact even when the estimated w/h differ from the rendered text
   const cands = [];
   for (let d = 0; d <= reach; d += 14) {
     cands.push(
       // Below centre, then shifted right / left
-      [0,           Vgap + d],
-      [ d * 0.45,   Vgap + d],
-      [-d * 0.45,   Vgap + d],
+      [0,          gap + d, "top"],
+      [ d * 0.45,  gap + d, "top"],
+      [-d * 0.45,  gap + d, "top"],
       // Above centre, then shifted right / left
-      [0,          -(Vgap + d + h)],
-      [ d * 0.45,  -(Vgap + d + h)],
-      [-d * 0.45,  -(Vgap + d + h)],
+      [0,          -(gap + d + h), "bottom"],
+      [ d * 0.45,  -(gap + d + h), "bottom"],
+      [-d * 0.45,  -(gap + d + h), "bottom"],
       // Right side, varying vertically
-      [Rdx,  mid],
-      [Rdx,  mid - d * 0.35],
-      [Rdx,  mid + d * 0.35],
+      [Rdx,  mid, "left"],
+      [Rdx,  mid - d * 0.35, "left"],
+      [Rdx,  mid + d * 0.35, "left"],
       // Left side, varying vertically
-      [Ldx,  mid],
-      [Ldx,  mid - d * 0.35],
-      [Ldx,  mid + d * 0.35],
+      [Ldx,  mid, "right"],
+      [Ldx,  mid - d * 0.35, "right"],
+      [Ldx,  mid + d * 0.35, "right"],
     );
   }
   return cands;
@@ -84,12 +87,13 @@ function computeLabelFeatures(map, practices, filteredIds, originId, hiddenAffil
     .sort((a, b) => a.rank - b.rank);
 
   // Pre-reserve a box around every dot so labels never land on a marker
-  const placed = items.map(({ x, y }) => ({
-    lx: x - DOT_R, ly: y - DOT_R, rx: x + DOT_R, ry: y + DOT_R,
+  const placed = items.map(({ p, x, y }) => ({
+    dotId: p.id, lx: x - DOT_R, ly: y - DOT_R, rx: x + DOT_R, ry: y + DOT_R,
   }));
 
-  const hits = (lx, ly, w, h) =>
+  const hits = (id, lx, ly, w, h) =>
     placed.some((b) =>
+      b.dotId !== id && // candidates already clear their own dot
       lx < b.rx + PADDING && (lx + w) > b.lx - PADDING &&
       ly < b.ry + PADDING && (ly + h) > b.ly - PADDING
     );
@@ -98,29 +102,32 @@ function computeLabelFeatures(map, practices, filteredIds, originId, hiddenAffil
 
   for (const { p, x, y, w, h, rank } of items) {
     const cands = buildCandidates(w, h, rank === 3 ? NEAR_REACH : undefined);
-    let chosenDx = null, chosenDy = null;
+    let chosen = null;
 
-    for (const [dx, dy] of cands) {
+    for (const cand of cands) {
+      const [dx, dy] = cand;
       const lx = x + dx - w / 2;
       const ly = y + dy;
-      if (!hits(lx, ly, w, h)) {
-        chosenDx = dx;
-        chosenDy = dy;
+      if (!hits(p.id, lx, ly, w, h)) {
+        chosen = cand;
         placed.push({ lx, ly, rx: lx + w, ry: ly + h });
         break;
       }
     }
 
-    if (chosenDx === null) {
+    if (!chosen) {
       if (!picked.has(p.id)) continue; // skip rather than pile on
-      [chosenDx, chosenDy] = cands[0]; // hand-picked labels always show
+      chosen = cands[0]; // hand-picked labels always show
     }
 
-    const offsetPt = map.unproject([x + chosenDx, y + chosenDy + h / 2]);
+    const [dx, dy, anchor] = chosen;
+    const ax = x + dx + (anchor === "left" ? -w / 2 : anchor === "right" ? w / 2 : 0);
+    const ay = y + dy + (anchor === "top" ? 0 : anchor === "bottom" ? h : h / 2);
+    const offsetPt = map.unproject([ax, ay]);
     features.push({
       type: "Feature",
       geometry: { type: "Point", coordinates: [offsetPt.lng, offsetPt.lat] },
-      properties: { name: p.name },
+      properties: { name: p.name, anchor },
     });
   }
 
@@ -156,7 +163,14 @@ function pickColor(id, originId, filteredIds, practiceMap) {
   return COLORS.default;
 }
 
-export default function Map({ practices, originId, filteredIds, hiddenAffiliations, showHighways, onSelectOrigin, onMapClick, customOrigin, densityGeoJSON, showDensity, isochroneGeoJSON, routesGeoJSON, tractGeoJSON, flyToId, fitAllTrigger, candidatePOIs, showCandidates, showCandidateLabels, onRemoveCandidate, patientOriginsGeoJSON, showPatientOrigins, labelMode, labelIds, pickingLabels, onToggleLabel, onStopPicking }) {
+// While picking labels, ring every dot and ring the labelled ones more strongly
+function dotShadow(picking, selected) {
+  const base = "0 1px 4px rgba(0,0,0,0.3)";
+  if (!picking) return base;
+  return `0 0 0 ${selected ? "3px #2d6a4f" : "2px rgba(45,106,79,0.3)"}, ${base}`;
+}
+
+export default function Map({ practices, originId, filteredIds, hiddenAffiliations, showHighways, onSelectOrigin, onMapClick, customOrigin, densityGeoJSON, showDensity, isochroneGeoJSON, routesGeoJSON, tractGeoJSON, flyToId, fitAllTrigger, candidatePOIs, showCandidates, showCandidateLabels, onRemoveCandidate, patientOriginsGeoJSON, showPatientOrigins, labelMode, labelIds, pickingLabels, onToggleLabel, onShiftClickPractice, onStopPicking }) {
   const containerRef   = useRef(null);
   const mapRef         = useRef(null);
   const markerMapRef   = useRef({});
@@ -181,6 +195,7 @@ export default function Map({ practices, originId, filteredIds, hiddenAffiliatio
   const labelIdsRef               = useRef(labelIds);
   const pickingLabelsRef          = useRef(pickingLabels);
   const onToggleLabelRef          = useRef(onToggleLabel);
+  const onShiftClickPracticeRef   = useRef(onShiftClickPractice);
 
   useEffect(() => { filteredIdsRef.current      = filteredIds;      }, [filteredIds]);
   useEffect(() => { practicesRef.current        = practices;        }, [practices]);
@@ -200,6 +215,7 @@ export default function Map({ practices, originId, filteredIds, hiddenAffiliatio
   useEffect(() => { labelIdsRef.current            = labelIds;            }, [labelIds]);
   useEffect(() => { pickingLabelsRef.current       = pickingLabels;       }, [pickingLabels]);
   useEffect(() => { onToggleLabelRef.current       = onToggleLabel;       }, [onToggleLabel]);
+  useEffect(() => { onShiftClickPracticeRef.current = onShiftClickPractice; }, [onShiftClickPractice]);
 
   // Stable function — reads from refs, safe to use as map event listener
   const refreshLabels = useCallback(() => {
@@ -350,7 +366,8 @@ export default function Map({ practices, originId, filteredIds, hiddenAffiliatio
         layout: {
           "text-field": ["get", "name"],
           "text-size": FONT_SIZE,
-          "text-anchor": "center",  // geometry point is already the label centre
+          "text-anchor": ["get", "anchor"],  // geometry point is the label edge facing the dot
+          "text-justify": "auto",
           "text-max-width": MAX_LBL_W / FONT_SIZE,
           "text-allow-overlap": true,
           "text-ignore-placement": true,
@@ -498,7 +515,7 @@ export default function Map({ practices, originId, filteredIds, hiddenAffiliatio
             id: "practice-labels", type: "symbol", source: "labels",
             layout: {
               "text-field": ["get", "name"], "text-size": FONT_SIZE,
-              "text-anchor": "center", "text-max-width": MAX_LBL_W / FONT_SIZE,
+              "text-anchor": ["get", "anchor"], "text-justify": "auto", "text-max-width": MAX_LBL_W / FONT_SIZE,
               "text-allow-overlap": true, "text-ignore-placement": true,
             },
             paint: {
@@ -559,7 +576,7 @@ export default function Map({ practices, originId, filteredIds, hiddenAffiliatio
           background:${pickColor(p.id, originIdRef.current, filteredIdsRef.current, practiceMap)};
           border-radius:${isDeNovo ? "3px" : "50%"};
           border:2px solid #fff;
-          box-shadow:0 1px 4px rgba(0,0,0,0.3);
+          box-shadow:${dotShadow(pickingLabelsRef.current, labelIdsRef.current.has(p.id))};
           transition:transform 0.15s;
           ${isAyloMarker ? "display:flex;align-items:center;justify-content:center;" : ""}
         `;
@@ -579,9 +596,12 @@ export default function Map({ practices, originId, filteredIds, hiddenAffiliatio
           dot.style.transform = "";
           if (marker.getPopup()?.isOpen()) marker.togglePopup();
         });
+        // Keep Mapbox's Shift-drag box zoom from swallowing a Shift-click on a marker
+        el.addEventListener("mousedown", (e) => { if (e.shiftKey) e.stopPropagation(); });
         el.addEventListener("click",      (e) => {
           e.stopPropagation();
           if (pickingLabelsRef.current) onToggleLabelRef.current?.(p.id);
+          else if (e.shiftKey) onShiftClickPracticeRef.current?.(p.id);
           else onSelectOrigin(p.id);
         });
 
@@ -608,6 +628,15 @@ export default function Map({ practices, originId, filteredIds, hiddenAffiliatio
       dot.style.background = pickColor(Number(idStr), originId, filteredIds, practiceMap);
     }
   }, [originId, filteredIds, practices]);
+
+  // Show label-picking state on the dots and cursor
+  useEffect(() => {
+    for (const [idStr, { dot }] of Object.entries(markerMapRef.current)) {
+      dot.style.boxShadow = dotShadow(pickingLabels, labelIds.has(Number(idStr)));
+    }
+    const canvas = mapRef.current?.getCanvas();
+    if (canvas) canvas.style.cursor = pickingLabels ? "crosshair" : "";
+  }, [pickingLabels, labelIds, practices]);
 
   // Show/hide markers based on affiliation visibility toggles
   useEffect(() => {
