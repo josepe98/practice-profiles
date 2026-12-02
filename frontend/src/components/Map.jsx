@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useCallback } from "react";
 import mapboxgl from "mapbox-gl";
 import "mapbox-gl/dist/mapbox-gl.css";
+import { FONT_SIZE, layoutLabels, wrapLabel } from "../labelLayout.js";
+import { FREEWAY_BOTTOM_LAYER, addFreewayLayers, applyPlaceNames, setFreewaysVisible } from "../baseMapLayers.js";
 
 mapboxgl.accessToken = import.meta.env.VITE_MAPBOX_TOKEN;
 
@@ -17,48 +19,9 @@ const COLORS = {
   default:    "#718096",
 };
 
-const FONT_SIZE   = 11;   // px — must match layer text-size
-const CHAR_WIDTH  = 6.2;  // approximate px per character at FONT_SIZE
-const LABEL_H     = 15;   // label height in px
-const MAX_LBL_W   = 160;  // cap label width estimate
-const PADDING     = 4;    // extra gap between labels in px
-const LABEL_GAP   = 3;    // gap between a label and its own dot
-const NEAR_REACH  = 28;   // px — how far an "all on screen" label may drift from its dot
-const DOT_R       = 10;   // space reserved around each dot centre
-
-// Build per-label candidates. Right/left use edge-anchored dx so a wide label
-// never extends back over its own dot — the left edge starts at x + DOT_R + LABEL_GAP
-// (right) or the right edge ends at x - DOT_R - LABEL_GAP (left).
-function buildCandidates(w, h, reach = 210) {
-  const gap  = DOT_R + LABEL_GAP;
-  const Rdx  = w / 2 + gap;    // right: left edge clears dot
-  const Ldx  = -(w / 2 + gap); // left: right edge clears dot
-  const mid  = -h / 2;         // dy to vertically centre label on dot
-
-  // [dx, dy, anchor] — anchor is the label edge that faces the dot, so the gap
-  // stays exact even when the estimated w/h differ from the rendered text
-  const cands = [];
-  for (let d = 0; d <= reach; d += 14) {
-    cands.push(
-      // Below centre, then shifted right / left
-      [0,          gap + d, "top"],
-      [ d * 0.45,  gap + d, "top"],
-      [-d * 0.45,  gap + d, "top"],
-      // Above centre, then shifted right / left
-      [0,          -(gap + d + h), "bottom"],
-      [ d * 0.45,  -(gap + d + h), "bottom"],
-      [-d * 0.45,  -(gap + d + h), "bottom"],
-      // Right side, varying vertically
-      [Rdx,  mid, "left"],
-      [Rdx,  mid - d * 0.35, "left"],
-      [Rdx,  mid + d * 0.35, "left"],
-      // Left side, varying vertically
-      [Ldx,  mid, "right"],
-      [Ldx,  mid - d * 0.35, "right"],
-      [Ldx,  mid + d * 0.35, "right"],
-    );
-  }
-  return cands;
+function screenPoint(map, p) {
+  const { x, y } = map.project([p.lng, p.lat]);
+  return { x, y };
 }
 
 function computeLabelFeatures(map, practices, filteredIds, originId, hiddenAffiliations, labelMode, labelIds) {
@@ -73,65 +36,56 @@ function computeLabelFeatures(map, practices, filteredIds, originId, hiddenAffil
     p.id === originId ? 0 : picked.has(p.id) ? 1 : hasFiltered && filteredIds.has(p.id) ? 2 : 3;
   const { clientWidth: mapW, clientHeight: mapH } = map.getContainer();
 
-  const items = practices
+  const visible = practices
     .filter((p) => p.lat != null && p.lng != null && !hiddenAffiliations.has(p.affiliation ?? ""))
-    .map((p) => {
-      const { x, y } = map.project([p.lng, p.lat]);
-      const textW = p.name.length * CHAR_WIDTH;
-      const w = Math.min(textW, MAX_LBL_W);
-      const h = LABEL_H * Math.ceil(textW / MAX_LBL_W); // long names wrap
-      return { p, x, y, w, h, rank: rank(p) };
-    })
+    .map((p) => ({ id: p.id, p, ...screenPoint(map, p), rank: rank(p) }));
+
+  const items = visible
     .filter(({ x, y, rank }) =>
       rank < 3 || (isAll && x >= 0 && y >= 0 && x <= mapW && y <= mapH))
-    .sort((a, b) => a.rank - b.rank);
+    .map((v) => ({ ...v, ...wrapLabel(v.p.name), forced: picked.has(v.id) }));
+  const byId = Object.fromEntries(items.map((it) => [it.id, it]));
 
-  // Pre-reserve a box around every dot so labels never land on a marker
-  const placed = items.map(({ p, x, y }) => ({
-    dotId: p.id, lx: x - DOT_R, ly: y - DOT_R, rx: x + DOT_R, ry: y + DOT_R,
-  }));
-
-  const hits = (id, lx, ly, w, h) =>
-    placed.some((b) =>
-      b.dotId !== id && // candidates already clear their own dot
-      lx < b.rx + PADDING && (lx + w) > b.lx - PADDING &&
-      ly < b.ry + PADDING && (ly + h) > b.ly - PADDING
-    );
-
-  const features = [];
-
-  for (const { p, x, y, w, h, rank } of items) {
-    const cands = buildCandidates(w, h, rank === 3 ? NEAR_REACH : undefined);
-    let chosen = null;
-
-    for (const cand of cands) {
-      const [dx, dy] = cand;
-      const lx = x + dx - w / 2;
-      const ly = y + dy;
-      if (!hits(p.id, lx, ly, w, h)) {
-        chosen = cand;
-        placed.push({ lx, ly, rx: lx + w, ry: ly + h });
-        break;
-      }
-    }
-
-    if (!chosen) {
-      if (!picked.has(p.id)) continue; // skip rather than pile on
-      chosen = cands[0]; // hand-picked labels always show
-    }
-
-    const [dx, dy, anchor] = chosen;
-    const ax = x + dx + (anchor === "left" ? -w / 2 : anchor === "right" ? w / 2 : 0);
-    const ay = y + dy + (anchor === "top" ? 0 : anchor === "bottom" ? h : h / 2);
-    const offsetPt = map.unproject([ax, ay]);
-    features.push({
+  return layoutLabels(items, visible).flatMap(({ id, ax, ay, anchor, leader }) => {
+    const { p, text } = byId[id];
+    const { lng, lat } = map.unproject([ax, ay]);
+    const label = {
       type: "Feature",
-      geometry: { type: "Point", coordinates: [offsetPt.lng, offsetPt.lat] },
-      properties: { name: p.name, anchor },
-    });
-  }
+      geometry: { type: "Point", coordinates: [lng, lat] },
+      properties: { name: text, anchor },
+    };
+    if (!leader) return [label];
+    return [{
+      type: "Feature",
+      geometry: { type: "LineString", coordinates: [[p.lng, p.lat], [lng, lat]] },
+      properties: {},
+    }, label];
+  });
+}
 
-  return features;
+function addLabelLayers(map) {
+  // Lines joining displaced labels to their dots
+  map.addLayer({
+    id: "practice-label-leaders", type: "line", source: "labels",
+    filter: ["==", ["geometry-type"], "LineString"],
+    paint: { "line-color": "#718096", "line-width": 1 },
+  });
+  // Collision is handled by layoutLabels, not Mapbox
+  map.addLayer({
+    id: "practice-labels", type: "symbol", source: "labels",
+    filter: ["==", ["geometry-type"], "Point"],
+    layout: {
+      "text-field": ["get", "name"], "text-size": FONT_SIZE,
+      "text-anchor": ["get", "anchor"], // geometry point is the label edge facing the dot
+      "text-justify": "auto",
+      "text-max-width": 100,            // wrapLabel already inserted the line breaks
+      "text-allow-overlap": true, // and base-map names underneath give way to these
+    },
+    paint: {
+      "text-color": "#2d3748",
+      "text-halo-color": "rgba(255,255,255,0.9)", "text-halo-width": 1.5,
+    },
+  });
 }
 
 function pickColor(id, originId, filteredIds, practiceMap) {
@@ -170,7 +124,7 @@ function dotShadow(picking, selected) {
   return `0 0 0 ${selected ? "3px #2d6a4f" : "2px rgba(45,106,79,0.3)"}, ${base}`;
 }
 
-export default function Map({ practices, originId, filteredIds, hiddenAffiliations, showHighways, onSelectOrigin, onMapClick, customOrigin, densityGeoJSON, showDensity, isochroneGeoJSON, routesGeoJSON, tractGeoJSON, flyToId, fitAllTrigger, candidatePOIs, showCandidates, showCandidateLabels, onRemoveCandidate, patientOriginsGeoJSON, showPatientOrigins, labelMode, labelIds, pickingLabels, onToggleLabel, onShiftClickPractice, onStopPicking }) {
+export default function Map({ practices, originId, filteredIds, hiddenAffiliations, showHighways, placeNames, onSelectOrigin, onMapClick, customOrigin, densityGeoJSON, showDensity, isochroneGeoJSON, routesGeoJSON, tractGeoJSON, flyToId, fitAllTrigger, candidatePOIs, showCandidates, showCandidateLabels, onRemoveCandidate, patientOriginsGeoJSON, showPatientOrigins, labelMode, labelIds, pickingLabels, onToggleLabel, onShiftClickPractice, onStopPicking }) {
   const containerRef   = useRef(null);
   const mapRef         = useRef(null);
   const markerMapRef   = useRef({});
@@ -184,6 +138,7 @@ export default function Map({ practices, originId, filteredIds, hiddenAffiliatio
   const tractGeoJSONRef        = useRef(tractGeoJSON);
   const hiddenAffiliationsRef  = useRef(hiddenAffiliations);
   const showHighwaysRef        = useRef(showHighways);
+  const placeNamesRef          = useRef(placeNames);
   const onMapClickRef          = useRef(onMapClick);
   const densityGeoJSONRef         = useRef(densityGeoJSON);
   const patientOriginsGeoJSONRef  = useRef(patientOriginsGeoJSON);
@@ -205,6 +160,7 @@ export default function Map({ practices, originId, filteredIds, hiddenAffiliatio
   useEffect(() => { tractGeoJSONRef.current        = tractGeoJSON;        }, [tractGeoJSON]);
   useEffect(() => { hiddenAffiliationsRef.current  = hiddenAffiliations;  }, [hiddenAffiliations]);
   useEffect(() => { showHighwaysRef.current        = showHighways;        }, [showHighways]);
+  useEffect(() => { placeNamesRef.current          = placeNames;          }, [placeNames]);
   useEffect(() => { onMapClickRef.current          = onMapClick;          }, [onMapClick]);
   useEffect(() => { densityGeoJSONRef.current         = densityGeoJSON;         }, [densityGeoJSON]);
   useEffect(() => { patientOriginsGeoJSONRef.current  = patientOriginsGeoJSON;  }, [patientOriginsGeoJSON]);
@@ -257,50 +213,9 @@ export default function Map({ practices, originId, filteredIds, hiddenAffiliatio
     map.once("load", () => {
       const empty = { type: "FeatureCollection", features: [] };
 
-      // Highway highlight — sits below all custom layers
-      map.addLayer({
-        id: "highway-highlight",
-        type: "line",
-        source: "composite",
-        "source-layer": "road",
-        filter: ["in", "class", "motorway", "motorway_link", "trunk", "trunk_link"],
-        layout: {
-          "line-cap": "round",
-          "line-join": "round",
-          "visibility": showHighwaysRef.current ? "visible" : "none",
-        },
-        paint: {
-          "line-color": "#f59e0b",
-          "line-width": ["interpolate", ["linear"], ["zoom"], 8, 2, 14, 6],
-          "line-opacity": 0.7,
-        },
-      });
-
-      // Highway shield labels — visible at metro zoom, tied to highway toggle
-      map.addLayer({
-        id: "highway-labels",
-        type: "symbol",
-        source: "composite",
-        "source-layer": "road",
-        filter: ["in", "class", "motorway", "trunk"],
-        minzoom: 8,
-        layout: {
-          "visibility": showHighwaysRef.current ? "visible" : "none",
-          "symbol-placement": "line",
-          "text-field": ["coalesce", ["get", "ref"], ["get", "name_en"]],
-          "text-font": ["DIN Pro Bold", "Arial Unicode MS Bold"],
-          "text-size": ["interpolate", ["linear"], ["zoom"], 8, 12, 14, 16],
-          "text-rotation-alignment": "viewport",
-          "text-allow-overlap": false,
-          "symbol-spacing": 500,
-          "text-max-angle": 40,
-        },
-        paint: {
-          "text-color": "#1a202c",
-          "text-halo-color": "#fff",
-          "text-halo-width": 2,
-        },
-      });
+      // Freeways sit below all custom layers and base-map text
+      addFreewayLayers(map, showHighwaysRef.current);
+      applyPlaceNames(map, placeNamesRef.current);
 
       map.addSource("patient-origins", { type: "geojson", data: empty });
       map.addLayer({
@@ -313,12 +228,12 @@ export default function Map({ practices, originId, filteredIds, hiddenAffiliatio
           ],
           "fill-opacity": 0.65,
         },
-      }, "highway-highlight");
+      }, FREEWAY_BOTTOM_LAYER);
       map.addLayer({
         id: "patient-origins-outline", type: "line", source: "patient-origins",
         layout: { "visibility": "none" },
         paint: { "line-color": "#004d00", "line-width": 0.8, "line-opacity": 0.6 },
-      }, "highway-highlight");
+      }, FREEWAY_BOTTOM_LAYER);
 
       map.addSource("density", { type: "geojson", data: empty });
       map.addLayer({
@@ -357,27 +272,8 @@ export default function Map({ practices, originId, filteredIds, hiddenAffiliatio
       map.addLayer({ id: "tracts-line", type: "line", source: "tracts",
         paint: { "line-color": "#6b46c1", "line-width": 1, "line-opacity": 0.7 } });
 
-      // Labels: collision handled by us, not Mapbox
       map.addSource("labels", { type: "geojson", data: empty });
-      map.addLayer({
-        id: "practice-labels",
-        type: "symbol",
-        source: "labels",
-        layout: {
-          "text-field": ["get", "name"],
-          "text-size": FONT_SIZE,
-          "text-anchor": ["get", "anchor"],  // geometry point is the label edge facing the dot
-          "text-justify": "auto",
-          "text-max-width": MAX_LBL_W / FONT_SIZE,
-          "text-allow-overlap": true,
-          "text-ignore-placement": true,
-        },
-        paint: {
-          "text-color": "#2d3748",
-          "text-halo-color": "rgba(255,255,255,0.9)",
-          "text-halo-width": 1.5,
-        },
-      });
+      addLabelLayers(map);
 
       // Recompute label positions after every pan/zoom
       map.on("moveend", () => {
@@ -401,52 +297,8 @@ export default function Map({ practices, originId, filteredIds, hiddenAffiliatio
       map.on("style.load", () => {
         const empty = { type: "FeatureCollection", features: [] };
 
-        if (!map.getLayer("highway-highlight")) {
-          map.addLayer({
-            id: "highway-highlight",
-            type: "line",
-            source: "composite",
-            "source-layer": "road",
-            filter: ["in", "class", "motorway", "motorway_link", "trunk", "trunk_link"],
-            layout: {
-              "line-cap": "round",
-              "line-join": "round",
-              "visibility": showHighwaysRef.current ? "visible" : "none",
-            },
-            paint: {
-              "line-color": "#f59e0b",
-              "line-width": ["interpolate", ["linear"], ["zoom"], 8, 2, 14, 6],
-              "line-opacity": 0.7,
-            },
-          });
-        }
-
-        if (!map.getLayer("highway-labels")) {
-          map.addLayer({
-            id: "highway-labels",
-            type: "symbol",
-            source: "composite",
-            "source-layer": "road",
-            filter: ["in", "class", "motorway", "trunk"],
-            minzoom: 8,
-            layout: {
-              "visibility": showHighwaysRef.current ? "visible" : "none",
-              "symbol-placement": "line",
-              "text-field": ["coalesce", ["get", "ref"], ["get", "name_en"]],
-              "text-font": ["DIN Pro Bold", "Arial Unicode MS Bold"],
-              "text-size": ["interpolate", ["linear"], ["zoom"], 8, 12, 14, 16],
-              "text-rotation-alignment": "viewport",
-              "text-allow-overlap": false,
-              "symbol-spacing": 500,
-              "text-max-angle": 40,
-            },
-            paint: {
-              "text-color": "#1a202c",
-              "text-halo-color": "#fff",
-              "text-halo-width": 2,
-            },
-          });
-        }
+        addFreewayLayers(map, showHighwaysRef.current);
+        applyPlaceNames(map, placeNamesRef.current);
 
         if (!map.getSource("patient-origins")) {
           map.addSource("patient-origins", { type: "geojson", data: empty });
@@ -460,12 +312,12 @@ export default function Map({ practices, originId, filteredIds, hiddenAffiliatio
               ],
               "fill-opacity": 0.65,
             },
-          }, "highway-highlight");
+          }, FREEWAY_BOTTOM_LAYER);
           map.addLayer({
             id: "patient-origins-outline", type: "line", source: "patient-origins",
             layout: { "visibility": "none" },
             paint: { "line-color": "#004d00", "line-width": 0.8, "line-opacity": 0.6 },
-          }, "highway-highlight");
+          }, FREEWAY_BOTTOM_LAYER);
         }
 
         if (!map.getSource("density")) {
@@ -511,18 +363,7 @@ export default function Map({ practices, originId, filteredIds, hiddenAffiliatio
 
         if (!map.getSource("labels")) {
           map.addSource("labels", { type: "geojson", data: empty });
-          map.addLayer({
-            id: "practice-labels", type: "symbol", source: "labels",
-            layout: {
-              "text-field": ["get", "name"], "text-size": FONT_SIZE,
-              "text-anchor": ["get", "anchor"], "text-justify": "auto", "text-max-width": MAX_LBL_W / FONT_SIZE,
-              "text-allow-overlap": true, "text-ignore-placement": true,
-            },
-            paint: {
-              "text-color": "#2d3748",
-              "text-halo-color": "rgba(255,255,255,0.9)", "text-halo-width": 1.5,
-            },
-          });
+          addLabelLayers(map);
         }
 
         const den = map.getSource("density");
@@ -647,20 +488,23 @@ export default function Map({ practices, originId, filteredIds, hiddenAffiliatio
     }
   }, [hiddenAffiliations, practices]);
 
-  // Toggle highway highlight layer
+  // Toggle freeway layers
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
-    const vis = showHighways ? "visible" : "none";
-    const update = () => {
-      if (map.getLayer("highway-highlight"))
-        map.setLayoutProperty("highway-highlight", "visibility", vis);
-      if (map.getLayer("highway-labels"))
-        map.setLayoutProperty("highway-labels", "visibility", vis);
-    };
-    if (map.getLayer("highway-highlight")) update();
+    const update = () => setFreewaysVisible(map, showHighways);
+    if (map.getLayer(FREEWAY_BOTTOM_LAYER)) update();
     else map.once("load", update);
   }, [showHighways]);
+
+  // Base-map place-name density
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    const update = () => applyPlaceNames(map, placeNames);
+    if (map.getLayer(FREEWAY_BOTTOM_LAYER)) update();
+    else map.once("load", update);
+  }, [placeNames]);
 
   // Recompute labels whenever anything that decides which ones show changes
   useEffect(() => {

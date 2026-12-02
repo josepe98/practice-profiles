@@ -126,6 +126,7 @@ export default function App() {
   const [showImport, setShowImport] = useState(false);
   const [loading, setLoading] = useState(false);
   const [showHighways, setShowHighways] = useState(false);
+  const [placeNames, setPlaceNames] = useState("all"); // see PLACE_NAME_LEVELS
   const [showTable, setShowTable] = useState(false);
   const [sidebarTractDetail, setSidebarTractDetail] = useState(false);
   const [showAnalytics, setShowAnalytics] = useState(false);
@@ -684,6 +685,7 @@ export default function App() {
               filteredIds={displayedResults ? new Set(displayedResults.map((r) => r.id)) : null}
               hiddenAffiliations={hiddenAffiliations}
               showHighways={showHighways}
+              placeNames={placeNames}
               onSelectOrigin={handleOriginSelect}
               onMapClick={handleMapClick}
               customOrigin={customOrigin}
@@ -723,6 +725,8 @@ export default function App() {
               onSearchSelect={handleSearchSelect}
               showHighways={showHighways}
               onToggleHighways={() => setShowHighways((v) => !v)}
+              placeNames={placeNames}
+              onPlaceNamesChange={setPlaceNames}
               showDensity={showDensity}
               onToggleDensity={handleToggleDensity}
               candidatePOIs={candidatePOIs}
