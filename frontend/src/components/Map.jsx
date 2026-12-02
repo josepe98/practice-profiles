@@ -140,6 +140,7 @@ export default function Map({ practices, originId, filteredIds, hiddenAffiliatio
   const showHighwaysRef        = useRef(showHighways);
   const placeNamesRef          = useRef(placeNames);
   const onMapClickRef          = useRef(onMapClick);
+  const onSelectOriginRef      = useRef(onSelectOrigin);
   const densityGeoJSONRef         = useRef(densityGeoJSON);
   const patientOriginsGeoJSONRef  = useRef(patientOriginsGeoJSON);
   const customPinMarkerRef        = useRef(null);
@@ -160,6 +161,7 @@ export default function Map({ practices, originId, filteredIds, hiddenAffiliatio
   useEffect(() => { tractGeoJSONRef.current        = tractGeoJSON;        }, [tractGeoJSON]);
   useEffect(() => { hiddenAffiliationsRef.current  = hiddenAffiliations;  }, [hiddenAffiliations]);
   useEffect(() => { showHighwaysRef.current        = showHighways;        }, [showHighways]);
+  useEffect(() => { onSelectOriginRef.current      = onSelectOrigin;      }, [onSelectOrigin]);
   useEffect(() => { placeNamesRef.current          = placeNames;          }, [placeNames]);
   useEffect(() => { onMapClickRef.current          = onMapClick;          }, [onMapClick]);
   useEffect(() => { densityGeoJSONRef.current         = densityGeoJSON;         }, [densityGeoJSON]);
@@ -443,7 +445,7 @@ export default function Map({ practices, originId, filteredIds, hiddenAffiliatio
           e.stopPropagation();
           if (pickingLabelsRef.current) onToggleLabelRef.current?.(p.id);
           else if (e.shiftKey) onShiftClickPracticeRef.current?.(p.id);
-          else onSelectOrigin(p.id);
+          else onSelectOriginRef.current?.(p.id);
         });
 
         const marker = new mapboxgl.Marker({ element: el })
@@ -460,7 +462,7 @@ export default function Map({ practices, originId, filteredIds, hiddenAffiliatio
 
     if (map.isStyleLoaded()) syncMarkers();
     else map.once("load", syncMarkers);
-  }, [practices, onSelectOrigin]);
+  }, [practices]);
 
   // Update marker colours in-place
   useEffect(() => {

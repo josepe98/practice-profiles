@@ -32,11 +32,13 @@ const styles = {
   },
 };
 
-export default function OriginBanner({ origin, customOrigin, onClearCustomOrigin }) {
+const radius = { marginLeft: 10, padding: "1px 8px", borderRadius: 99, background: "#dbe7fd", color: "#2b5fc2", fontSize: 12, fontWeight: 600 };
+
+export default function OriginBanner({ origin, customOrigin, catchment, onClearCustomOrigin }) {
   if (origin) {
     return (
       <div style={styles.banner}>
-        <span><strong>Origin:</strong> {origin.name} — {origin.address}</span>
+        <span><strong>Origin:</strong> {origin.name} — {origin.address}{catchment && <span style={radius}>{catchment}</span>}</span>
         <span style={styles.source}>{SOURCE}</span>
       </div>
     );
@@ -46,6 +48,7 @@ export default function OriginBanner({ origin, customOrigin, onClearCustomOrigin
       <div style={styles.banner}>
         <span>
           <strong>Custom location:</strong> {customOrigin.lat.toFixed(4)}, {customOrigin.lng.toFixed(4)}
+          {catchment && <span style={radius}>{catchment}</span>}
           <button
             onClick={onClearCustomOrigin}
             style={{
