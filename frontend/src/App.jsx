@@ -126,6 +126,7 @@ export default function App() {
   const [showImport, setShowImport] = useState(false);
   const [loading, setLoading] = useState(false);
   const [showHighways, setShowHighways] = useState(false);
+  const [placeNames, setPlaceNames] = useState("all"); // see PLACE_NAME_LEVELS
   const [showTable, setShowTable] = useState(false);
   const [sidebarTractDetail, setSidebarTractDetail] = useState(false);
   const [showAnalytics, setShowAnalytics] = useState(false);
@@ -144,6 +145,39 @@ export default function App() {
   const [candidatePOIs, setCandidatePOIs] = useState([]);
   const [showCandidates, setShowCandidates] = useState(false);
   const [showCandidateLabels, setShowCandidateLabels] = useState(false);
+  const [labelMode, setLabelMode] = useState("off"); // "off" | "all" | "selected"
+  const [labelIds, setLabelIds] = useState(() => new Set());
+  const [pickMode, setPickMode] = useState(false);
+  const pickingLabels = labelMode === "selected" && pickMode;
+
+  const handleLabelModeChange = useCallback((mode) => {
+    setLabelMode(mode);
+    // Choosing Selected starts picking; choosing it again pauses/resumes
+    setPickMode(mode === "selected" && !pickingLabels);
+  }, [pickingLabels]);
+
+  const toggleLabel = useCallback((id) => {
+    setLabelIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id); else next.add(id);
+      return next;
+    });
+  }, []);
+
+  const handleShiftClick = useCallback((id) => {
+    if (labelMode === "all") return; // already labelled
+    if (labelMode === "selected") { toggleLabel(id); return; }
+    setLabelMode("selected");
+    setLabelIds((prev) => new Set(prev).add(id));
+  }, [labelMode, toggleLabel]);
+
+  useEffect(() => {
+    if (!pickingLabels) return;
+    const onKey = (e) => { if (e.key === "Escape") setPickMode(false); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [pickingLabels]);
+
   const [showAddPracticeModal, setShowAddPracticeModal] = useState(false);
 
   const fetchCandidates = useCallback(async () => {
@@ -300,7 +334,6 @@ export default function App() {
   }, [overlapThreshold]);
 
   const handleOriginSelect = useCallback((id) => {
-    setAddingCandidateMode(false);
     setOriginId(id);
     setCustomOrigin(null);
     setFilteredResults(null);
@@ -652,6 +685,7 @@ export default function App() {
               filteredIds={displayedResults ? new Set(displayedResults.map((r) => r.id)) : null}
               hiddenAffiliations={hiddenAffiliations}
               showHighways={showHighways}
+              placeNames={placeNames}
               onSelectOrigin={handleOriginSelect}
               onMapClick={handleMapClick}
               customOrigin={customOrigin}
@@ -668,6 +702,12 @@ export default function App() {
               onRemoveCandidate={handleRemoveCandidate}
               patientOriginsGeoJSON={patientOriginsGeoJSON}
               showPatientOrigins={showPatientOrigins}
+              labelMode={labelMode}
+              labelIds={labelIds}
+              pickingLabels={pickingLabels}
+              onToggleLabel={toggleLabel}
+              onShiftClickPractice={handleShiftClick}
+              onStopPicking={() => setPickMode(false)}
             />
             <Sidebar
               practices={visiblePractices}
@@ -685,6 +725,8 @@ export default function App() {
               onSearchSelect={handleSearchSelect}
               showHighways={showHighways}
               onToggleHighways={() => setShowHighways((v) => !v)}
+              placeNames={placeNames}
+              onPlaceNamesChange={setPlaceNames}
               showDensity={showDensity}
               onToggleDensity={handleToggleDensity}
               candidatePOIs={candidatePOIs}
@@ -703,6 +745,11 @@ export default function App() {
               onTogglePatientOrigins={() => setShowPatientOrigins((v) => !v)}
               showTractDetail={sidebarTractDetail}
               onToggleTractDetail={() => setSidebarTractDetail((v) => !v)}
+              labelMode={labelMode}
+              onLabelModeChange={handleLabelModeChange}
+              labelIds={labelIds}
+              onClearLabels={() => setLabelIds(new Set())}
+              pickingLabels={pickingLabels}
             />
 
           </>

@@ -2,6 +2,8 @@ import React, { useState } from "react";
 import FilterBar from "./FilterBar.jsx";
 import PracticeCard from "./PracticeCard.jsx";
 import SearchBar from "./SearchBar.jsx";
+import LabelControls from "./LabelControls.jsx";
+import { PLACE_NAME_LEVELS } from "../baseMapLayers.js";
 import PopulationPanel from "./PopulationPanel.jsx";
 
 const s = {
@@ -52,7 +54,7 @@ export default function Sidebar({
   practices, originId, customOrigin, filteredResults, populationData,
   showTracts, onToggleTracts, overlapThreshold, onThresholdChange,
   loading, onFilter, onClearFilter, onSearchSelect,
-  showHighways, onToggleHighways, showDensity, onToggleDensity,
+  showHighways, onToggleHighways, placeNames, onPlaceNamesChange, showDensity, onToggleDensity,
   candidatePOIs, showCandidates, onToggleCandidates,
   showCandidateLabels, onToggleCandidateLabels,
   onClearCandidates, onRemoveCandidate,
@@ -60,6 +62,7 @@ export default function Sidebar({
   patientOriginDatasets, selectedPatientDatasetId, onSelectPatientDataset,
   showPatientOrigins, onTogglePatientOrigins,
   showTractDetail, onToggleTractDetail,
+  labelMode, onLabelModeChange, labelIds, onClearLabels, pickingLabels,
 }) {
   const [candName, setCandName]         = useState("");
   const [candAddress, setCandAddress]   = useState("");
@@ -173,10 +176,33 @@ export default function Sidebar({
         <label style={s.checkRow}>
           <input
             type="checkbox" checked={showHighways ?? false} onChange={onToggleHighways}
-            style={{ accentColor: "#f59e0b", width: 13, height: 13, cursor: "pointer" }}
+            style={{ accentColor: "#8c9db5", width: 13, height: 13, cursor: "pointer" }}
           />
-          <span style={s.checkLabel}>Highlight freeways &amp; major highways</span>
+          <span style={s.checkLabel}>Freeways &amp; major highways</span>
         </label>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 2 }}>
+          <span style={s.checkLabel}>Place names</span>
+          <div role="group" aria-label="Place names" style={{ display: "flex", flex: 1 }}>
+            {PLACE_NAME_LEVELS.map(([value, text], i) => {
+              const active = placeNames === value;
+              return (
+                <button
+                  key={value}
+                  aria-pressed={active}
+                  onClick={() => onPlaceNamesChange(value)}
+                  style={{
+                    flex: 1, padding: "4px 2px", fontSize: 11, fontWeight: 500, cursor: "pointer",
+                    border: "1px solid #cbd5e0", marginLeft: i ? -1 : 0,
+                    borderRadius: i === 0 ? "4px 0 0 4px" : i === PLACE_NAME_LEVELS.length - 1 ? "0 4px 4px 0" : 0,
+                    background: active ? "#2d6a4f" : "#fff", color: active ? "#fff" : "#4a5568",
+                  }}
+                >
+                  {text}
+                </button>
+              );
+            })}
+          </div>
+        </div>
 
         {(patientOriginDatasets?.length ?? 0) > 0 && (
           <div style={{ marginTop: 10, paddingTop: 10, borderTop: "1px solid #e2e8f0" }}>
@@ -210,6 +236,17 @@ export default function Sidebar({
             )}
           </div>
         )}
+      </CollapsibleSection>
+
+      {/* ── Practice Labels ────────────────────────────────────── */}
+      <CollapsibleSection title="Practice Labels">
+        <LabelControls
+          mode={labelMode}
+          onModeChange={onLabelModeChange}
+          selectedCount={labelIds.size}
+          onClear={onClearLabels}
+          picking={pickingLabels}
+        />
       </CollapsibleSection>
 
       {/* ── Candidate Locations ────────────────────────────────── */}
