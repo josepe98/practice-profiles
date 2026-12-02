@@ -300,7 +300,6 @@ export default function App() {
   }, [overlapThreshold]);
 
   const handleOriginSelect = useCallback((id) => {
-    setAddingCandidateMode(false);
     setOriginId(id);
     setCustomOrigin(null);
     setFilteredResults(null);
